@@ -9,6 +9,18 @@ use super::sse::SseParser;
 use super::types::*;
 use crate::tui::Event;
 
+const OPENAI_MODELS: &[&str] = &[
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gpt-4.1",
+    "gpt-4.1-mini",
+    "gpt-4.1-nano",
+    "o3",
+    "o3-mini",
+    "o4-mini",
+    "o1",
+];
+
 pub struct OpenAiProvider {
     client: Client,
     api_key: String,
@@ -137,6 +149,14 @@ impl OpenAiProvider {
 impl LlmProvider for OpenAiProvider {
     fn model_name(&self) -> &str {
         &self.model
+    }
+
+    fn set_model(&mut self, model: String) {
+        self.model = model;
+    }
+
+    fn available_models(&self) -> &[&str] {
+        OPENAI_MODELS
     }
 
     async fn stream(

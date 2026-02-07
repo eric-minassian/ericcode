@@ -46,11 +46,34 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                 f.render_widget(Paragraph::new(ghost_line), ghost_area);
             }
         }
+    } else if !app.arg_autocomplete_suggestions.is_empty() && input.starts_with("/model ") {
+        // Ghost text for model argument autocomplete
+        let model = &app.arg_autocomplete_suggestions[app.arg_autocomplete_selected];
+        let arg = &input["/model ".len()..];
+        if model.len() > arg.len() {
+            let ghost = &model[arg.len()..];
+            let input_col = area.x + 1 + input.len() as u16;
+            let input_row = area.y + 1;
+            if input_col < area.x + area.width {
+                let available = (area.x + area.width - input_col) as usize;
+                let ghost_text = if ghost.len() > available {
+                    &ghost[..available]
+                } else {
+                    ghost
+                };
+                let ghost_span = Span::styled(ghost_text, Style::default().fg(Color::DarkGray));
+                let ghost_line = Line::from(ghost_span);
+                let ghost_area = Rect::new(input_col, input_row, ghost_text.len() as u16, 1);
+                f.render_widget(Paragraph::new(ghost_line), ghost_area);
+            }
+        }
     }
 
     // Autocomplete suggestions popup (rendered above the input box)
     if !app.autocomplete_matches.is_empty() {
         draw_autocomplete_popup(f, app, area);
+    } else if !app.arg_autocomplete_suggestions.is_empty() {
+        draw_model_autocomplete_popup(f, app, area);
     }
 }
 
@@ -110,6 +133,52 @@ fn draw_autocomplete_popup(f: &mut Frame, app: &App, input_area: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::DarkGray))
         .title(" Commands ")
+        .title_style(Style::default().fg(Color::DarkGray));
+
+    let popup = Paragraph::new(lines).block(block);
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(popup, popup_area);
+}
+
+fn draw_model_autocomplete_popup(f: &mut Frame, app: &App, input_area: Rect) {
+    let suggestions = &app.arg_autocomplete_suggestions;
+    let num_items = suggestions.len().min(8);
+    let popup_height = num_items as u16 + 2; // +2 for borders
+
+    let mut max_width: u16 = 20;
+    for model in suggestions.iter().take(8) {
+        let line_len = model.len() + 4; // "  " marker + model + padding
+        max_width = max_width.max(line_len as u16 + 4);
+    }
+    max_width = max_width.min(input_area.width.saturating_sub(2));
+
+    let popup_y = input_area.y.saturating_sub(popup_height);
+    let popup_x = input_area.x + 1;
+    let popup_area = Rect::new(popup_x, popup_y, max_width, popup_height);
+
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    for (i, model) in suggestions.iter().take(8).enumerate() {
+        let is_selected = i == app.arg_autocomplete_selected;
+
+        let name_style = if is_selected {
+            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        let marker = if is_selected { "> " } else { "  " };
+        let marker_style = Style::default().fg(Color::Green);
+
+        lines.push(Line::from(vec![
+            Span::styled(marker, marker_style),
+            Span::styled(model.as_str(), name_style),
+        ]));
+    }
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(" Models ")
         .title_style(Style::default().fg(Color::DarkGray));
 
     let popup = Paragraph::new(lines).block(block);

@@ -1,10 +1,7 @@
 use std::time::Duration;
 
 use crossterm::{
-    event::{
-        DisableMouseCapture, EnableMouseCapture, Event as CrosstermEvent, EventStream, KeyEvent,
-        MouseEvent,
-    },
+    event::{Event as CrosstermEvent, EventStream, KeyEvent, MouseEvent},
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use futures::StreamExt;
@@ -72,7 +69,6 @@ impl Tui {
         crossterm::execute!(
             std::io::stdout(),
             EnterAlternateScreen,
-            EnableMouseCapture,
         )?;
         self.terminal.hide_cursor()?;
         self.terminal.clear()?;
@@ -84,7 +80,6 @@ impl Tui {
         crossterm::execute!(
             std::io::stdout(),
             LeaveAlternateScreen,
-            DisableMouseCapture,
         )?;
         self.terminal.show_cursor()?;
         Ok(())

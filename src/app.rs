@@ -73,6 +73,8 @@ pub struct App {
     event_tx: mpsc::UnboundedSender<Event>,
     pub autocomplete_matches: Vec<usize>,  // indices into SLASH_COMMANDS
     pub autocomplete_selected: usize,
+    pub arg_autocomplete_suggestions: Vec<String>,
+    pub arg_autocomplete_selected: usize,
 }
 
 impl App {
@@ -107,6 +109,8 @@ impl App {
             event_tx,
             autocomplete_matches: Vec::new(),
             autocomplete_selected: 0,
+            arg_autocomplete_suggestions: Vec::new(),
+            arg_autocomplete_selected: 0,
         }
     }
 
@@ -123,6 +127,31 @@ impl App {
 
     fn update_autocomplete(&mut self) {
         let input = self.current_input();
+
+        // Check for /model argument autocomplete first
+        if let Some(arg) = input.strip_prefix("/model ") {
+            self.autocomplete_matches.clear();
+            self.autocomplete_selected = 0;
+
+            if let Some(provider) = &self.provider {
+                let models: Vec<String> = provider
+                    .available_models()
+                    .iter()
+                    .filter(|m| m.starts_with(arg))
+                    .map(|m| m.to_string())
+                    .collect();
+                self.arg_autocomplete_suggestions = models;
+                if self.arg_autocomplete_selected >= self.arg_autocomplete_suggestions.len() {
+                    self.arg_autocomplete_selected = 0;
+                }
+            }
+            return;
+        }
+
+        // Clear arg autocomplete when not in /model context
+        self.arg_autocomplete_suggestions.clear();
+        self.arg_autocomplete_selected = 0;
+
         if input == "/" {
             // Show all commands when just "/" is typed
             self.autocomplete_matches = (0..SLASH_COMMANDS.len()).collect();
@@ -314,6 +343,43 @@ impl App {
             }
         }
 
+        // When model arg autocomplete is open, handle navigation keys
+        if !self.arg_autocomplete_suggestions.is_empty() {
+            match key.code {
+                KeyCode::Tab => {
+                    let model = self.arg_autocomplete_suggestions[self.arg_autocomplete_selected].clone();
+                    self.textarea = TextArea::default();
+                    self.textarea.set_cursor_line_style(ratatui::style::Style::default());
+                    self.textarea.insert_str(format!("/model {model}"));
+                    self.arg_autocomplete_suggestions.clear();
+                    self.arg_autocomplete_selected = 0;
+                    return;
+                }
+                KeyCode::Down => {
+                    if self.arg_autocomplete_selected + 1 < self.arg_autocomplete_suggestions.len() {
+                        self.arg_autocomplete_selected += 1;
+                    } else {
+                        self.arg_autocomplete_selected = 0;
+                    }
+                    return;
+                }
+                KeyCode::Up => {
+                    if self.arg_autocomplete_selected > 0 {
+                        self.arg_autocomplete_selected -= 1;
+                    } else {
+                        self.arg_autocomplete_selected = self.arg_autocomplete_suggestions.len() - 1;
+                    }
+                    return;
+                }
+                KeyCode::Esc => {
+                    self.arg_autocomplete_suggestions.clear();
+                    self.arg_autocomplete_selected = 0;
+                    return;
+                }
+                _ => {} // fall through to normal handling
+            }
+        }
+
         if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT) {
             let lines: Vec<String> = self.textarea.lines().to_vec();
             let text = lines.join("\n").trim().to_string();
@@ -326,6 +392,8 @@ impl App {
                 self.textarea = TextArea::default();
                 self.autocomplete_matches.clear();
                 self.autocomplete_selected = 0;
+                self.arg_autocomplete_suggestions.clear();
+                self.arg_autocomplete_selected = 0;
             }
             return;
         }
@@ -417,14 +485,35 @@ impl App {
             }
             "/model" => {
                 if let Some(name) = arg {
-                    self.messages.push(DisplayMessage {
-                        role: MessageRole::System,
-                        content: format!("Model change requires restart. Set ANTHROPIC_MODEL={name} or OPENAI_MODEL={name}"),
-                    });
+                    if let Some(provider) = &mut self.provider {
+                        if let Some(p) = Arc::get_mut(provider) {
+                            p.set_model(name.to_string());
+                            self.messages.push(DisplayMessage {
+                                role: MessageRole::System,
+                                content: format!("Model switched to: {name}"),
+                            });
+                        } else {
+                            self.messages.push(DisplayMessage {
+                                role: MessageRole::System,
+                                content: "Cannot switch model while streaming.".into(),
+                            });
+                        }
+                    } else {
+                        self.messages.push(DisplayMessage {
+                            role: MessageRole::System,
+                            content: "No provider configured.".into(),
+                        });
+                    }
                 } else {
+                    let models_list = self.provider.as_ref()
+                        .map(|p| {
+                            let models: Vec<&str> = p.available_models().to_vec();
+                            format!("\nAvailable models: {}", models.join(", "))
+                        })
+                        .unwrap_or_default();
                     self.messages.push(DisplayMessage {
                         role: MessageRole::System,
-                        content: format!("Current model: {} (provider: {})", self.model_name(), self.active_provider_name),
+                        content: format!("Current model: {} (provider: {}){models_list}", self.model_name(), self.active_provider_name),
                     });
                 }
             }
