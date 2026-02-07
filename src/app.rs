@@ -13,6 +13,23 @@ use crate::tools::ToolRegistry;
 use crate::tui::Event;
 use crate::ui::confirm_dialog::ConfirmDialog;
 
+pub struct SlashCommand {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub usage: Option<&'static str>,
+}
+
+pub const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand { name: "/help", description: "Show available commands", usage: None },
+    SlashCommand { name: "/clear", description: "Clear conversation history", usage: None },
+    SlashCommand { name: "/save", description: "Save current conversation", usage: None },
+    SlashCommand { name: "/sessions", description: "List saved sessions", usage: None },
+    SlashCommand { name: "/load", description: "Load a saved session", usage: Some("<id>") },
+    SlashCommand { name: "/model", description: "Show or change model", usage: Some("[name]") },
+    SlashCommand { name: "/compact", description: "Remove tool results to reduce context", usage: None },
+    SlashCommand { name: "/cost", description: "Show token usage and estimated cost", usage: None },
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageRole {
     User,
@@ -54,6 +71,8 @@ pub struct App {
     pending_tool_calls: Vec<PendingToolCall>,
     pending_tool_index: usize,
     event_tx: mpsc::UnboundedSender<Event>,
+    pub autocomplete_matches: Vec<usize>,  // indices into SLASH_COMMANDS
+    pub autocomplete_selected: usize,
 }
 
 impl App {
@@ -86,6 +105,8 @@ impl App {
             pending_tool_calls: Vec::new(),
             pending_tool_index: 0,
             event_tx,
+            autocomplete_matches: Vec::new(),
+            autocomplete_selected: 0,
         }
     }
 
@@ -94,6 +115,33 @@ impl App {
             .as_ref()
             .map(|p| p.model_name())
             .unwrap_or("echo")
+    }
+
+    pub fn current_input(&self) -> String {
+        self.textarea.lines().join("\n")
+    }
+
+    fn update_autocomplete(&mut self) {
+        let input = self.current_input();
+        if input == "/" {
+            // Show all commands when just "/" is typed
+            self.autocomplete_matches = (0..SLASH_COMMANDS.len()).collect();
+            self.autocomplete_selected = 0;
+        } else if input.starts_with('/') && !input.contains(' ') {
+            let prefix = input.to_lowercase();
+            self.autocomplete_matches = SLASH_COMMANDS
+                .iter()
+                .enumerate()
+                .filter(|(_, cmd)| cmd.name.starts_with(&prefix) && cmd.name != prefix)
+                .map(|(i, _)| i)
+                .collect();
+            if self.autocomplete_selected >= self.autocomplete_matches.len() {
+                self.autocomplete_selected = 0;
+            }
+        } else {
+            self.autocomplete_matches.clear();
+            self.autocomplete_selected = 0;
+        }
     }
 
     /// Restore conversation from a saved session
@@ -228,6 +276,44 @@ impl App {
             _ => {}
         }
 
+        // When autocomplete is open, handle navigation keys
+        if !self.autocomplete_matches.is_empty() {
+            match key.code {
+                KeyCode::Tab => {
+                    let idx = self.autocomplete_matches[self.autocomplete_selected];
+                    let cmd_name = SLASH_COMMANDS[idx].name;
+                    self.textarea = TextArea::default();
+                    self.textarea.set_cursor_line_style(ratatui::style::Style::default());
+                    self.textarea.insert_str(cmd_name);
+                    self.autocomplete_matches.clear();
+                    self.autocomplete_selected = 0;
+                    return;
+                }
+                KeyCode::Down => {
+                    if self.autocomplete_selected + 1 < self.autocomplete_matches.len() {
+                        self.autocomplete_selected += 1;
+                    } else {
+                        self.autocomplete_selected = 0;
+                    }
+                    return;
+                }
+                KeyCode::Up => {
+                    if self.autocomplete_selected > 0 {
+                        self.autocomplete_selected -= 1;
+                    } else {
+                        self.autocomplete_selected = self.autocomplete_matches.len() - 1;
+                    }
+                    return;
+                }
+                KeyCode::Esc => {
+                    self.autocomplete_matches.clear();
+                    self.autocomplete_selected = 0;
+                    return;
+                }
+                _ => {} // fall through to normal handling
+            }
+        }
+
         if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT) {
             let lines: Vec<String> = self.textarea.lines().to_vec();
             let text = lines.join("\n").trim().to_string();
@@ -238,11 +324,14 @@ impl App {
                     self.submit_message(text);
                 }
                 self.textarea = TextArea::default();
+                self.autocomplete_matches.clear();
+                self.autocomplete_selected = 0;
             }
             return;
         }
 
         self.textarea.input(key);
+        self.update_autocomplete();
     }
 
     fn handle_slash_command(&mut self, input: &str) {
@@ -252,18 +341,14 @@ impl App {
 
         match cmd {
             "/help" => {
+                let mut help = String::from("Available commands:\n");
+                for cmd in SLASH_COMMANDS {
+                    let usage = cmd.usage.map(|u| format!(" {u}")).unwrap_or_default();
+                    help.push_str(&format!("  {}{:<10} {}\n", cmd.name, usage, cmd.description));
+                }
                 self.messages.push(DisplayMessage {
                     role: MessageRole::System,
-                    content: "Available commands:\n\
-                        /help          - Show this help\n\
-                        /clear         - Clear conversation history\n\
-                        /save          - Save current conversation\n\
-                        /sessions      - List saved sessions\n\
-                        /load <id>     - Load a saved session\n\
-                        /model <name>  - Show or change model\n\
-                        /compact       - Remove tool results to reduce context\n\
-                        /cost          - Show token usage and estimated cost"
-                        .into(),
+                    content: help.trim_end().to_string(),
                 });
             }
             "/clear" => {
